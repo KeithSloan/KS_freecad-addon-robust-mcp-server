@@ -982,3 +982,468 @@ class TestObjectTools:
         assert result["name"] == "Sweep"
         assert result["type_id"] == "Part::Sweep"
         mock_bridge.execute_python.assert_called_once()
+
+
+
+
+    async def test_get_shape_topology_valid_solid(self, register_tools, mock_bridge):
+        """get_shape_topology should return full topology for a valid closed solid."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Hull",
+                    "shape_type": "Solid",
+                    "is_valid": True,
+                    "is_closed": True,
+                    "solid_count": 1,
+                    "shell_count": 1,
+                    "face_count": 6,
+                    "edge_count": 12,
+                    "wire_count": 6,
+                    "vertex_count": 8,
+                    "volume": 1000.0,
+                    "area": 600.0,
+                    "bounding_box": {
+                        "XMin": 0.0, "YMin": 0.0, "ZMin": 0.0,
+                        "XMax": 10.0, "YMax": 10.0, "ZMax": 10.0,
+                        "XLength": 10.0, "YLength": 10.0, "ZLength": 10.0,
+                    },
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=2.0,
+            )
+        )
+
+        get_shape_topology = register_tools["get_shape_topology"]
+        result = await get_shape_topology("Hull")
+
+        assert result["object_name"] == "Hull"
+        assert result["shape_type"] == "Solid"
+        assert result["is_valid"] is True
+        assert result["is_closed"] is True
+        assert result["solid_count"] == 1
+        assert result["face_count"] == 6
+        assert result["edge_count"] == 12
+        assert result["vertex_count"] == 8
+        assert result["volume"] == 1000.0
+        assert result["bounding_box"]["XLength"] == 10.0
+        assert result["error"] is None
+        mock_bridge.execute_python.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_get_shape_topology_open_shell(self, register_tools, mock_bridge):
+        """get_shape_topology should detect an open shell (not closed)."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "OpenHull",
+                    "shape_type": "Shell",
+                    "is_valid": True,
+                    "is_closed": False,
+                    "solid_count": 0,
+                    "shell_count": 1,
+                    "face_count": 5,
+                    "edge_count": 11,
+                    "wire_count": 5,
+                    "vertex_count": 8,
+                    "volume": 0.0,
+                    "area": 500.0,
+                    "bounding_box": {
+                        "XMin": 0.0, "YMin": 0.0, "ZMin": 0.0,
+                        "XMax": 10.0, "YMax": 10.0, "ZMax": 10.0,
+                        "XLength": 10.0, "YLength": 10.0, "ZLength": 10.0,
+                    },
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=2.0,
+            )
+        )
+
+        get_shape_topology = register_tools["get_shape_topology"]
+        result = await get_shape_topology("OpenHull")
+
+        assert result["shape_type"] == "Shell"
+        assert result["is_closed"] is False
+        assert result["solid_count"] == 0
+        assert result["face_count"] == 5
+
+    @pytest.mark.asyncio
+    async def test_get_shape_topology_object_not_found(
+        self, register_tools, mock_bridge
+    ):
+        """get_shape_topology should return an error for missing objects."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Ghost",
+                    "error": "Object 'Ghost' not found",
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=1.0,
+            )
+        )
+
+        get_shape_topology = register_tools["get_shape_topology"]
+        result = await get_shape_topology("Ghost")
+
+        assert result["object_name"] == "Ghost"
+        assert "not found" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_get_shape_topology_no_shape(self, register_tools, mock_bridge):
+        """get_shape_topology should return an error for objects without a Shape."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Sketch001",
+                    "error": "Object 'Sketch001' has no Shape",
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=1.0,
+            )
+        )
+
+        get_shape_topology = register_tools["get_shape_topology"]
+        result = await get_shape_topology("Sketch001")
+
+        assert "has no Shape" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_get_shape_topology_with_doc_name(
+        self, register_tools, mock_bridge
+    ):
+        """get_shape_topology should pass doc_name into the executed code."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Part",
+                    "shape_type": "Solid",
+                    "is_valid": True,
+                    "is_closed": True,
+                    "solid_count": 1,
+                    "shell_count": 1,
+                    "face_count": 6,
+                    "edge_count": 12,
+                    "wire_count": 6,
+                    "vertex_count": 8,
+                    "volume": 500.0,
+                    "area": 300.0,
+                    "bounding_box": {
+                        "XMin": 0.0, "YMin": 0.0, "ZMin": 0.0,
+                        "XMax": 5.0, "YMax": 5.0, "ZMax": 5.0,
+                        "XLength": 5.0, "YLength": 5.0, "ZLength": 5.0,
+                    },
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=2.0,
+            )
+        )
+
+        get_shape_topology = register_tools["get_shape_topology"]
+        await get_shape_topology("Part", doc_name="MyDoc")
+
+        call_code = mock_bridge.execute_python.call_args[0][0]
+        assert "MyDoc" in call_code
+
+    @pytest.mark.asyncio
+    async def test_get_shape_topology_bridge_failure(
+        self, register_tools, mock_bridge
+    ):
+        """get_shape_topology should return an error dict on bridge failure."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=False,
+                result=None,
+                stdout="",
+                stderr="",
+                execution_time_ms=1.0,
+                error_traceback="FreeCAD connection lost",
+            )
+        )
+
+        get_shape_topology = register_tools["get_shape_topology"]
+        result = await get_shape_topology("Hull")
+
+        assert result["object_name"] == "Hull"
+        assert "FreeCAD connection lost" in result["error"]
+
+class TestValidationToolsRegistration:
+    """Tests for validation tools registration."""
+
+    def test_all_tools_registered(self):
+        """Verify all validation tools are registered."""
+        from unittest.mock import MagicMock
+
+        from freecad_mcp.tools.validation import register_validation_tools
+
+        mcp = MagicMock()
+        registered_tools = {}
+
+        def tool_decorator():
+            def wrapper(func):
+                registered_tools[func.__name__] = func
+                return func
+
+            return wrapper
+
+        mcp.tool = tool_decorator
+
+        async def get_bridge():
+            return MagicMock()
+
+        register_validation_tools(mcp, get_bridge)
+
+        expected_tools = [
+            "validate_object",
+            "validate_document",
+            "undo_if_invalid",
+            "safe_execute",
+            "get_shape_topology",
+        ]
+
+        for tool_name in expected_tools:
+            assert tool_name in registered_tools, f"Tool {tool_name} not registered"
+
+        assert len(registered_tools) == len(expected_tools)
+
+    # ========== export_shape_as_text tests ==========
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_basic(self, register_tools, mock_bridge):
+        """export_shape_as_text should return faces, edges, and tessellation."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Hull",
+                    "faces": [
+                        {
+                            "index": 0,
+                            "surface_type": "Plane",
+                            "area": 100.0,
+                            "center": [5.0, 5.0, 0.0],
+                            "normal": [0.0, 0.0, -1.0],
+                        },
+                        {
+                            "index": 1,
+                            "surface_type": "Plane",
+                            "area": 100.0,
+                            "center": [5.0, 5.0, 10.0],
+                            "normal": [0.0, 0.0, 1.0],
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "index": 0,
+                            "length": 10.0,
+                            "adjacent_face_indices": [0, 2],
+                        },
+                    ],
+                    "tessellation": {
+                        "vertices": [[0, 0, 0], [10, 0, 0], [10, 10, 0]],
+                        "triangles": [[0, 1, 2]],
+                    },
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=5.0,
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        result = await export_shape_as_text("Hull")
+
+        assert result["object_name"] == "Hull"
+        assert result["error"] is None
+        assert len(result["faces"]) == 2
+        assert result["faces"][0]["surface_type"] == "Plane"
+        assert result["faces"][0]["normal"] == [0.0, 0.0, -1.0]
+        assert len(result["edges"]) == 1
+        assert result["edges"][0]["adjacent_face_indices"] == [0, 2]
+        assert result["tessellation"] is not None
+        assert len(result["tessellation"]["vertices"]) == 3
+        mock_bridge.execute_python.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_no_tessellation(
+        self, register_tools, mock_bridge
+    ):
+        """export_shape_as_text should omit tessellation when disabled."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Hull",
+                    "faces": [],
+                    "edges": [],
+                    "tessellation": None,
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=2.0,
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        result = await export_shape_as_text("Hull", include_tessellation=False)
+
+        assert result["tessellation"] is None
+        call_code = mock_bridge.execute_python.call_args[0][0]
+        assert "False" in call_code
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_open_edges(self, register_tools, mock_bridge):
+        """export_shape_as_text should expose open edges (adjacent_face_indices < 2)."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "OpenHull",
+                    "faces": [
+                        {"index": 0, "surface_type": "Plane", "area": 100.0,
+                         "center": [5.0, 5.0, 0.0], "normal": [0.0, 0.0, -1.0]},
+                    ],
+                    "edges": [
+                        {"index": 0, "length": 10.0, "adjacent_face_indices": [0]},
+                        {"index": 1, "length": 10.0, "adjacent_face_indices": [0, 1]},
+                    ],
+                    "tessellation": None,
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=3.0,
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        result = await export_shape_as_text("OpenHull", include_tessellation=False)
+
+        open_edges = [
+            e for e in result["edges"] if len(e["adjacent_face_indices"]) < 2
+        ]
+        assert len(open_edges) == 1
+        assert open_edges[0]["index"] == 0
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_curved_face_no_normal(
+        self, register_tools, mock_bridge
+    ):
+        """export_shape_as_text should return None normal for curved faces."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Cylinder",
+                    "faces": [
+                        {"index": 0, "surface_type": "Cylinder", "area": 314.0,
+                         "center": [0.0, 0.0, 5.0], "normal": None},
+                        {"index": 1, "surface_type": "Plane", "area": 78.5,
+                         "center": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, -1.0]},
+                    ],
+                    "edges": [],
+                    "tessellation": None,
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=3.0,
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        result = await export_shape_as_text("Cylinder", include_tessellation=False)
+
+        cylinder_face = result["faces"][0]
+        assert cylinder_face["surface_type"] == "Cylinder"
+        assert cylinder_face["normal"] is None
+
+        plane_face = result["faces"][1]
+        assert plane_face["normal"] == [0.0, 0.0, -1.0]
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_object_not_found(
+        self, register_tools, mock_bridge
+    ):
+        """export_shape_as_text should return error for missing object."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Ghost",
+                    "error": "Object 'Ghost' not found",
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=1.0,
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        result = await export_shape_as_text("Ghost")
+
+        assert "not found" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_deflection_passed(
+        self, register_tools, mock_bridge
+    ):
+        """export_shape_as_text should pass deflection into the executed code."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=True,
+                result={
+                    "object_name": "Box",
+                    "faces": [],
+                    "edges": [],
+                    "tessellation": {"vertices": [], "triangles": []},
+                    "error": None,
+                },
+                stdout="",
+                stderr="",
+                execution_time_ms=2.0,
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        await export_shape_as_text("Box", deflection=0.01)
+
+        call_code = mock_bridge.execute_python.call_args[0][0]
+        assert "0.01" in call_code
+
+    @pytest.mark.asyncio
+    async def test_export_shape_as_text_bridge_failure(
+        self, register_tools, mock_bridge
+    ):
+        """export_shape_as_text should return an error dict on bridge failure."""
+        mock_bridge.execute_python = AsyncMock(
+            return_value=ExecutionResult(
+                success=False,
+                result=None,
+                stdout="",
+                stderr="",
+                execution_time_ms=1.0,
+                error_traceback="FreeCAD connection lost",
+            )
+        )
+
+        export_shape_as_text = register_tools["export_shape_as_text"]
+        result = await export_shape_as_text("Hull")
+
+        assert result["object_name"] == "Hull"
+        assert "FreeCAD connection lost" in result["error"]

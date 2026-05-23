@@ -12,12 +12,13 @@ The FreeCAD Robust MCP Server exposes tools organized into the following categor
 | ------------------------------- | -------------------------------- | ---------- |
 | [Execution](#execution-tools)   | Python execution and system info | 5          |
 | [Documents](#document-tools)    | Document management              | 7          |
-| [Objects](#object-tools)        | Object creation and manipulation | 22         |
+| [Objects](#object-tools)        | Object creation and manipulation | 24         |
 | [PartDesign](#partdesign-tools) | Parametric solid modeling        | 20         |
 | [Export](#export-tools)         | Import/export operations         | 7          |
 | [View](#view-tools)             | View control and screenshots     | 18         |
+| [Validation](#validation--inspection-tools) | Shape validation and topology inspection | 4 |
 | [Macros](#macro-tools)          | Macro management                 | 6          |
-| **Total**                       |                                  | **85**     |
+| **Total**                       |                                  | **94**     |
 
 ---
 
@@ -460,6 +461,37 @@ Clear the current selection.
 clear_selection() -> dict
 ```
 
+### get_shape_topology
+
+Get detailed BRep topology data for a shape: type, validity, closure, solid/shell/
+face/edge/wire/vertex counts, volume, area, and bounding box. Useful for
+programmatically verifying a constructed shape (e.g. a hull from breps) without
+needing a screenshot.
+
+```python
+get_shape_topology(
+    object_name: str,
+    doc_name: str | None = None
+) -> dict
+```
+
+### export_shape_as_text
+
+Return a shape's geometry as a JSON-serialisable structure (no file written).
+Provides per-face data (surface type, area, centre, normal), per-edge data
+(length + adjacent face indices — key for detecting open edges on a hull), and
+an optional tessellation. Use this to inspect geometry programmatically without
+needing a screenshot.
+
+```python
+export_shape_as_text(
+    object_name: str,
+    doc_name: str | None = None,
+    include_tessellation: bool = True,
+    deflection: float = 0.1
+) -> dict
+```
+
 ---
 
 ## PartDesign Tools
@@ -841,6 +873,9 @@ import_stl(
 
 ---
 
+
+---
+
 ## View Tools
 
 Tools for controlling the 3D view and capturing screenshots.
@@ -1041,6 +1076,50 @@ recompute(doc_name: str | None = None) -> dict
 ```
 
 ---
+
+## Validation & Inspection Tools
+
+Tools for validating objects, checking document health, and inspecting shape topology.
+
+### validate_object
+
+Check the health and validity of a FreeCAD object.
+
+```python
+validate_object(
+    object_name: str,
+    doc_name: str | None = None
+) -> dict
+```
+
+### validate_document
+
+Check the health of all objects in a document.
+
+```python
+validate_document(doc_name: str | None = None) -> dict
+```
+
+### undo_if_invalid
+
+Validate the document and undo the last operation if invalid objects are found.
+
+```python
+undo_if_invalid(doc_name: str | None = None) -> dict
+```
+
+### safe_execute
+
+Execute Python code with automatic validation and rollback on failure.
+
+```python
+safe_execute(
+    code: str,
+    doc_name: str | None = None,
+    validate_after: bool = True,
+    auto_undo_on_failure: bool = True
+) -> dict
+```
 
 ## Macro Tools
 

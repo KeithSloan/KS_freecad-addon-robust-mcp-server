@@ -2250,3 +2250,254 @@ except Exception:
         if result.success:
             return result.result
         raise ValueError(result.error_traceback or "Part sweep failed")
+
+    @mcp.tool()
+    async def get_shape_topology(
+        object_name: str,
+        doc_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Get detailed BRep topology data for a FreeCAD shape object.
+
+        Returns the full topological breakdown of a shape's boundary representation:
+        counts of solids, shells, faces, edges, wires, and vertices, plus validity
+        and closure status, volume, surface area, and bounding box. Useful for
+        programmatically verifying that a constructed shape (e.g. a hull from breps)
+        is geometrically correct without needing a screenshot.
+
+        Args:
+            object_name: Name of the object to inspect.
+            doc_name: Document containing the object. Uses active document if None.
+
+        Returns:
+            Dictionary containing:
+                - object_name: Name of the inspected object
+                - shape_type: Top-level BRep shape type (e.g. "Solid", "Shell",
+                  "Compound", "CompSolid", "Face", "Wire", "Edge", "Vertex")
+                - is_valid: Whether shape.isValid() passes
+                - is_closed: Whether all shells are closed (no open edges)
+                - solid_count: Number of Solid sub-shapes
+                - shell_count: Number of Shell sub-shapes
+                - face_count: Number of Face sub-shapes
+                - edge_count: Number of Edge sub-shapes
+                - wire_count: Number of Wire sub-shapes
+                - vertex_count: Number of Vertex sub-shapes
+                - volume: Shape volume (0 for non-solid shapes)
+                - area: Total surface area
+                - bounding_box: Dict with XMin, YMin, ZMin, XMax, YMax, ZMax,
+                  XLength, YLength, ZLength
+                - error: Error message if the object has no shape or was not found
+
+        Example:
+            Check a constructed hull is a valid closed solid::
+
+                topo = await get_shape_topology("Hull")
+                assert topo["is_valid"]
+                assert topo["is_closed"]
+                assert topo["solid_count"] == 1
+        """
+        bridge = await get_bridge()
+
+        code = f"""
+import FreeCAD
+
+doc_name = {doc_name!r}
+object_name = {object_name!r}
+
+doc = FreeCAD.getDocument(doc_name) if doc_name else FreeCAD.ActiveDocument
+
+if doc is None:
+    _result_ = {{"error": "No active document found", "object_name": object_name}}
+else:
+    obj = doc.getObject(object_name)
+    if obj is None:
+        _result_ = {{"error": f"Object '{{object_name}}' not found", "object_name": object_name}}
+    elif not hasattr(obj, "Shape") or obj.Shape is None:
+        _result_ = {{"error": f"Object '{{object_name}}' has no Shape", "object_name": object_name}}
+    else:
+        shape = obj.Shape
+        bb = shape.BoundBox
+
+        # Determine if all shells are closed (no free edges)
+        is_closed = False
+        try:
+            is_closed = shape.isClosed()
+        except Exception:
+            pass
+
+        _result_ = {{
+            "object_name": object_name,
+            "shape_type": shape.ShapeType,
+            "is_valid": shape.isValid(),
+            "is_closed": is_closed,
+            "solid_count": len(shape.Solids),
+            "shell_count": len(shape.Shells),
+            "face_count": len(shape.Faces),
+            "edge_count": len(shape.Edges),
+            "wire_count": len(shape.Wires),
+            "vertex_count": len(shape.Vertexes),
+            "volume": shape.Volume,
+            "area": shape.Area,
+            "bounding_box": {{
+                "XMin": bb.XMin, "YMin": bb.YMin, "ZMin": bb.ZMin,
+                "XMax": bb.XMax, "YMax": bb.YMax, "ZMax": bb.ZMax,
+                "XLength": bb.XLength, "YLength": bb.YLength, "ZLength": bb.ZLength,
+            }},
+            "error": None,
+        }}
+"""
+        result = await bridge.execute_python(code)
+        if result.success and result.result:
+            return result.result
+        return {
+            "object_name": object_name,
+            "error": result.error_traceback or "get_shape_topology failed",
+        }
+
+    @mcp.tool()
+    async def export_shape_as_text(
+        object_name: str,
+        doc_name: str | None = None,
+        include_tessellation: bool = True,
+        deflection: float = 0.1,
+    ) -> dict[str, Any]:
+        """Export a FreeCAD shape's geometry as a JSON-serialisable structure.
+
+        Returns geometry data directly (no file written) so an AI assistant can
+        reason about the shape programmatically — checking face types, normals,
+        edge connectivity, and approximate mesh — without needing a screenshot.
+
+        Args:
+            object_name: Name of the object to export.
+            doc_name: Document containing the object. Uses active document if None.
+            include_tessellation: Whether to include a triangulated mesh
+                (vertices + triangles). Defaults to True. Set False for large
+                shapes where you only need topology metadata.
+            deflection: Chord deflection for tessellation quality. Smaller values
+                produce finer meshes. Defaults to 0.1.
+
+        Returns:
+            Dictionary containing:
+                - object_name: Name of the exported object
+                - faces: List of face descriptors, each with:
+                    - index: Face index
+                    - surface_type: OCC surface type string (e.g. "Plane",
+                      "Cylinder", "BSplineSurface")
+                    - area: Face area
+                    - center: [x, y, z] centre of mass of the face
+                    - normal: [x, y, z] outward normal (planar faces only,
+                      None for curved faces)
+                - edges: List of edge descriptors, each with:
+                    - index: Edge index
+                    - length: Edge length
+                    - adjacent_face_indices: List of face indices that share
+                      this edge (key for checking that brep faces join cleanly)
+                - tessellation: Dict with:
+                    - vertices: List of [x, y, z] points
+                    - triangles: List of [i, j, k] index triples
+                  (None if include_tessellation is False)
+                - error: Error message if the object was not found or has no shape
+
+        Example:
+            Verify all faces of a hull join along shared edges::
+
+                data = await export_shape_as_text("Hull")
+                open_edges = [e for e in data["edges"]
+                              if len(e["adjacent_face_indices"]) < 2]
+                assert open_edges == [], f"Hull has {len(open_edges)} open edges"
+        """
+        bridge = await get_bridge()
+
+        code = f"""
+import FreeCAD
+import Part
+
+doc_name = {doc_name!r}
+object_name = {object_name!r}
+include_tessellation = {include_tessellation!r}
+deflection = {deflection!r}
+
+doc = FreeCAD.getDocument(doc_name) if doc_name else FreeCAD.ActiveDocument
+
+if doc is None:
+    _result_ = {{"error": "No active document found", "object_name": object_name}}
+else:
+    obj = doc.getObject(object_name)
+    if obj is None:
+        _result_ = {{"error": f"Object '{{object_name}}' not found", "object_name": object_name}}
+    elif not hasattr(obj, "Shape") or obj.Shape is None:
+        _result_ = {{"error": f"Object '{{object_name}}' has no Shape", "object_name": object_name}}
+    else:
+        shape = obj.Shape
+        faces = shape.Faces
+        edges = shape.Edges
+
+        # --- Face descriptors ---
+        face_data = []
+        for i, face in enumerate(faces):
+            surface = face.Surface
+            surface_type = type(surface).__name__
+
+            center = face.CenterOfMass
+            center_xyz = [center.x, center.y, center.z]
+
+            normal = None
+            if isinstance(surface, Part.Plane):
+                n = surface.Axis
+                normal = [n.x, n.y, n.z]
+
+            face_data.append({{
+                "index": i,
+                "surface_type": surface_type,
+                "area": face.Area,
+                "center": center_xyz,
+                "normal": normal,
+            }})
+
+        # --- Edge descriptors with face adjacency ---
+        # Build a map: edge index -> list of face indices that contain it
+        edge_face_map = {{}}
+        for fi, face in enumerate(faces):
+            for edge in face.Edges:
+                # Match edge to global edge list by hash/identity
+                for ei, global_edge in enumerate(edges):
+                    if edge.isSame(global_edge):
+                        edge_face_map.setdefault(ei, [])
+                        if fi not in edge_face_map[ei]:
+                            edge_face_map[ei].append(fi)
+                        break
+
+        edge_data = []
+        for i, edge in enumerate(edges):
+            edge_data.append({{
+                "index": i,
+                "length": edge.Length,
+                "adjacent_face_indices": edge_face_map.get(i, []),
+            }})
+
+        # --- Tessellation ---
+        tess = None
+        if include_tessellation:
+            shape.tessellate(deflection)
+            verts = [[v.x, v.y, v.z] for v in shape.Vertexes]
+            # Use the mesh from the tessellated shape
+            mesh_verts, mesh_facets = shape.tessellate(deflection)
+            tess = {{
+                "vertices": [[v.x, v.y, v.z] for v in mesh_verts],
+                "triangles": [list(t) for t in mesh_facets],
+            }}
+
+        _result_ = {{
+            "object_name": object_name,
+            "faces": face_data,
+            "edges": edge_data,
+            "tessellation": tess,
+            "error": None,
+        }}
+"""
+        result = await bridge.execute_python(code)
+        if result.success and result.result:
+            return result.result
+        return {
+            "object_name": object_name,
+            "error": result.error_traceback or "export_shape_as_text failed",
+        }
